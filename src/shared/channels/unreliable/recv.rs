@@ -3,11 +3,14 @@ use bytes::Bytes;
 use std::fmt::Display;
 use tokio::sync::mpsc::{self};
 
-use crate::shared::channels::{ChannelId, CloseRecv, CHANNEL_ID_LEN};
+use crate::shared::{
+    channels::{ChannelId, CloseRecv, CHANNEL_ID_LEN},
+    native_connection::NativeConnection,
+};
 
 pub(crate) async fn unreliable_channel_receiver_task<T: Display>(
     task_id: T,
-    connection: quinn::Connection,
+    connection: NativeConnection,
     mut close_recv: CloseRecv,
     bytes_incoming_send: mpsc::Sender<(ChannelId, Bytes)>,
 ) {

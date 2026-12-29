@@ -1,13 +1,14 @@
 use std::{
     collections::HashSet,
-    net::{AddrParseError, IpAddr, SocketAddr, UdpSocket},
+    net::{AddrParseError, IpAddr, SocketAddr},
     sync::Arc,
 };
 
 use bevy::prelude::*;
 use bytes::Bytes;
 use quinn::{
-    default_runtime, Endpoint as QuinnEndpoint, EndpointConfig, ServerConfig, TransportConfig,
+    Endpoint as QuinnEndpoint, EndpointConfig, Incoming, ServerConfig, TokioRuntime,
+    TransportConfig,
 };
 use tokio::{
     runtime,
@@ -30,6 +31,7 @@ use crate::{
             ChannelAsyncMessage, ChannelId, ChannelSyncMessage, SendChannelsConfiguration,
             DEFAULT_SEND_QUEUE_MAX_BYTES,
         },
+        native_connection::NativeConnection,
         peer_connection::PeerConnection,
         AsyncRuntime, ClientId, QuinnetSyncPreUpdate, DEFAULT_INTERNAL_MESSAGES_CHANNEL_SIZE,
         DEFAULT_KEEP_ALIVE_INTERVAL_S, DEFAULT_KILL_MESSAGE_QUEUE_SIZE, DEFAULT_MESSAGE_QUEUE_SIZE,
@@ -55,6 +57,12 @@ pub use error::*;
 
 /// Module for the server's certificate features
 pub mod certificate;
+
+#[cfg(feature = "webtransport-server")]
+mod webtransport;
+
+#[cfg(feature = "webtransport-server")]
+pub use webtransport::WebTransportConfiguration;
 
 /// Connection event raised when a client just connected to the server. Raised in the CoreStage::PreUpdate stage.
 #[derive(bevy::ecs::message::Message, Debug, Copy, Clone)]
@@ -209,10 +217,15 @@ pub struct ServerEndpointConfigurationDefaultables {
     pub transport_cfg: Arc<TransportConfig>,
     /// Maximum number of connections, including the ones still in their handshake. New clients above it are refused.
     ///
+    /// Raw QUIC and WebTransport clients count towards the same limit. Each kind is accepted by its own task, so two clients of different kinds arriving at the same time can go over it by one.
+    ///
     /// Defaults to `None`: no limit.
     pub max_connections: Option<usize>,
     /// When new clients must prove their address before the handshake starts. Defaults to [AddressValidation::default].
     pub address_validation: AddressValidation,
+    /// Also accept browsers, on a separate address. Defaults to `None`: only raw QUIC clients can connect.
+    #[cfg(feature = "webtransport-server")]
+    pub webtransport: Option<WebTransportConfiguration>,
 }
 
 /// Default threshold of [AddressValidation::WhenBusy]
@@ -260,6 +273,8 @@ impl Default for ServerEndpointConfigurationDefaultables {
             transport_cfg: Arc::new(transport_cfg),
             max_connections: None,
             address_validation: AddressValidation::default(),
+            #[cfg(feature = "webtransport-server")]
+            webtransport: None,
         }
     }
 }
@@ -272,6 +287,7 @@ struct ConnectionsConfig {
 }
 
 /// Settings deciding which incoming connections the endpoint accepts.
+#[derive(Clone)]
 struct AcceptConfig {
     max_connections: Option<usize>,
     address_validation: AddressValidation,
@@ -329,15 +345,39 @@ impl QuinnetServer {
         )?;
         quinn_endpoint_config.transport_config(config.defaultables.transport_cfg.clone());
 
+        // quinn spawns the endpoints' tasks on the current runtime
+        let _runtime_guard = self.runtime.enter();
+        let quic_endpoint =
+            bind_quinn_endpoint(config.addr_config.local_bind_addr, quinn_endpoint_config)?;
+        let local_addr = quic_endpoint.local_addr()?;
+        info!("Starting endpoint on: {local_addr} ...");
+        let listeners = vec![(quic_endpoint, Transport::Quic)];
+
+        #[cfg(feature = "webtransport-server")]
+        let (listeners, webtransport_local_addr) = match config.defaultables.webtransport {
+            Some(webtransport_cfg) => {
+                let mut quinn_endpoint_config = webtransport::server_config(&server_cert)?;
+                quinn_endpoint_config.transport_config(config.defaultables.transport_cfg);
+                let webtransport_endpoint =
+                    bind_quinn_endpoint(webtransport_cfg.local_bind_addr, quinn_endpoint_config)?;
+                let local_addr = webtransport_endpoint.local_addr()?;
+                info!("Accepting WebTransport sessions on: {local_addr} ...");
+                let webtransport = (
+                    webtransport_endpoint,
+                    Transport::WebTransport(Arc::new(webtransport_cfg)),
+                );
+                (
+                    listeners.into_iter().chain([webtransport]).collect(),
+                    Some(local_addr),
+                )
+            }
+            None => (listeners, None),
+        };
+
         let (to_sync_endpoint_send, from_async_endpoint_recv) =
             mpsc::channel::<ServerAsyncMessage>(DEFAULT_INTERNAL_MESSAGES_CHANNEL_SIZE);
-        let (endpoint_close_send, endpoint_close_recv) =
-            broadcast::channel(DEFAULT_KILL_MESSAGE_QUEUE_SIZE);
+        let (endpoint_close_send, _) = broadcast::channel(DEFAULT_KILL_MESSAGE_QUEUE_SIZE);
 
-        let socket = std::net::UdpSocket::bind(config.addr_config.local_bind_addr)?;
-        let local_addr = socket.local_addr()?;
-
-        info!("Starting endpoint on: {local_addr} ...");
         let connections_cfg = ConnectionsConfig {
             recv_channels_cfg: config.defaultables.recv_channels_cfg.clone(),
             send_queue_max_bytes: config.defaultables.send_queue_max_bytes,
@@ -346,17 +386,21 @@ impl QuinnetServer {
             max_connections: config.defaultables.max_connections,
             address_validation: config.defaultables.address_validation,
         };
-        self.runtime.spawn(async move {
-            endpoint_task(
-                socket,
-                quinn_endpoint_config,
+        let endpoints: Vec<_> = listeners
+            .iter()
+            .map(|(endpoint, _)| endpoint.clone())
+            .collect();
+        for (endpoint, transport) in listeners {
+            self.runtime.spawn(endpoint_task(
+                endpoint,
+                transport,
+                endpoints.clone(),
                 to_sync_endpoint_send.clone(),
-                endpoint_close_recv,
-                accept_cfg,
-                connections_cfg,
-            )
-            .await;
-        });
+                endpoint_close_send.subscribe(),
+                accept_cfg.clone(),
+                connections_cfg.clone(),
+            ));
+        }
 
         let mut endpoint = Endpoint::new(
             endpoint_close_send,
@@ -365,6 +409,10 @@ impl QuinnetServer {
             local_addr,
             config.defaultables.recv_channels_cfg,
         );
+        #[cfg(feature = "webtransport-server")]
+        {
+            endpoint.webtransport_local_addr = webtransport_local_addr;
+        }
         for channel_type in config.defaultables.send_channels_cfg.configs() {
             endpoint.unchecked_open_channel(*channel_type)?;
         }
@@ -396,22 +444,55 @@ impl QuinnetServer {
     }
 }
 
+/// How the clients of a listener connect.
+#[derive(Clone)]
+enum Transport {
+    Quic,
+    #[cfg(feature = "webtransport-server")]
+    WebTransport(Arc<WebTransportConfiguration>),
+}
+
+impl Transport {
+    /// Finishes the handshake of a new client. Returns [`None`] if it failed or was refused.
+    async fn accept(&self, incoming: Incoming) -> Option<NativeConnection> {
+        match self {
+            Transport::Quic => match incoming.await {
+                Ok(connection) => Some(connection.into()),
+                Err(err) => {
+                    error!("An incoming connection failed: {}", err);
+                    None
+                }
+            },
+            #[cfg(feature = "webtransport-server")]
+            Transport::WebTransport(config) => webtransport::accept_session(incoming, config).await,
+        }
+    }
+}
+
+fn bind_quinn_endpoint(
+    local_bind_addr: SocketAddr,
+    config: ServerConfig,
+) -> std::io::Result<QuinnEndpoint> {
+    QuinnEndpoint::new(
+        EndpointConfig::default(),
+        Some(config),
+        std::net::UdpSocket::bind(local_bind_addr)?,
+        Arc::new(TokioRuntime),
+    )
+}
+
+/// Accepts the clients of one listener.
+///
+/// `endpoints` contains every listener, because they share the limit on connections.
 async fn endpoint_task(
-    socket: UdpSocket,
-    endpoint_config: ServerConfig,
+    endpoint: QuinnEndpoint,
+    transport: Transport,
+    endpoints: Vec<QuinnEndpoint>,
     to_sync_endpoint_send: mpsc::Sender<ServerAsyncMessage>,
     mut endpoint_close_recv: broadcast::Receiver<()>,
     accept_cfg: AcceptConfig,
     connections_cfg: ConnectionsConfig,
 ) {
-    let endpoint = QuinnEndpoint::new(
-        EndpointConfig::default(),
-        Some(endpoint_config),
-        socket,
-        default_runtime().expect("async runtime should be valid"),
-    )
-    .expect("should create quinn endpoint");
-
     // Dropped when this task ends, which aborts the pending handshakes.
     let mut connection_tasks = JoinSet::new();
 
@@ -428,7 +509,7 @@ async fn endpoint_task(
                 };
                 if accept_cfg
                     .max_connections
-                    .is_some_and(|max| endpoint.open_connections() >= max)
+                    .is_some_and(|max| open_connections(&endpoints) >= max)
                 {
                     incoming.refuse();
                     continue;
@@ -446,17 +527,11 @@ async fn endpoint_task(
                 };
                 let to_sync_endpoint_send = to_sync_endpoint_send.clone();
                 let connections_cfg = connections_cfg.clone();
+                let transport = transport.clone();
                 connection_tasks.spawn(async move {
-                    match incoming.await {
-                        Err(err) => error!("An incoming connection failed: {}", err),
-                        Ok(connection) => {
-                            client_connection_task(
-                                connection,
-                                to_sync_endpoint_send,
-                                connections_cfg,
-                            )
-                            .await
-                        }
+                    if let Some(connection) = transport.accept(incoming).await {
+                        client_connection_task(connection, to_sync_endpoint_send, connections_cfg)
+                            .await;
                     }
                 });
             }
@@ -466,8 +541,12 @@ async fn endpoint_task(
     }
 }
 
+fn open_connections(endpoints: &[QuinnEndpoint]) -> usize {
+    endpoints.iter().map(QuinnEndpoint::open_connections).sum()
+}
+
 async fn client_connection_task(
-    connection_handle: quinn::Connection,
+    connection_handle: NativeConnection,
     to_sync_endpoint_send: mpsc::Sender<ServerAsyncMessage>,
     connections_cfg: ConnectionsConfig,
 ) {
@@ -520,7 +599,7 @@ async fn client_connection_task(
 
             // Spawn a task to listen for the underlying connection being closed
             {
-                let conn = connection_handle.clone();
+                let conn = connection_handle.quic().clone();
                 let to_sync_server = to_sync_endpoint_send.clone();
                 tokio::spawn(async move {
                     let _conn_err = conn.closed().await;

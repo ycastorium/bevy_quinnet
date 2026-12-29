@@ -5,8 +5,8 @@ use tokio::sync::mpsc::{self, error::TrySendError};
 use crate::{
     server::ServerSyncMessage,
     shared::{
+        native_connection::NativeConnection,
         peer_connection::{DatagramLimit, PeerConnection},
-        InternalConnectionRef,
     },
 };
 
@@ -15,12 +15,12 @@ pub type ServerSideConnection = PeerConnection<ServerConnection>;
 
 /// Specific data for a server-side connection
 pub struct ServerConnection {
-    connection_handle: InternalConnectionRef,
+    connection_handle: NativeConnection,
     to_connection_send: mpsc::Sender<ServerSyncMessage>,
 }
 impl ServerConnection {
     pub(crate) fn new(
-        connection_handle: InternalConnectionRef,
+        connection_handle: NativeConnection,
         to_connection_send: mpsc::Sender<ServerSyncMessage>,
     ) -> Self {
         Self {
@@ -40,7 +40,7 @@ impl ServerSideConnection {
     /// Returns statistics about a client connection
     #[inline(always)]
     pub fn quinn_connection_stats(&self) -> quinn::ConnectionStats {
-        self.specific.connection_handle.stats()
+        self.specific.connection_handle.quic().stats()
     }
 
     #[inline(always)]

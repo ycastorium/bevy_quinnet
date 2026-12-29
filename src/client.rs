@@ -3,11 +3,16 @@ use std::{
         hash_map::{Iter, IterMut},
         HashMap,
     },
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use bevy::prelude::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::shared::AsyncRuntime;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::{
     runtime::{self},
     sync::oneshot,
@@ -18,15 +23,17 @@ use crate::{
     shared::{
         channels::{ChannelAsyncMessage, SendChannelsConfiguration, DEFAULT_SEND_QUEUE_MAX_BYTES},
         error::AsyncChannelError,
-        AsyncRuntime, ClientId, InternalConnectionRef, QuinnetSyncPreUpdate,
+        ClientId, InternalConnectionRef, QuinnetSyncPreUpdate,
     },
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use self::certificate::{
+    CertConnectionAbortEvent, CertInteractionEvent, CertTrustUpdateEvent, CertVerificationInfo,
+    CertVerificationStatus, CertVerifierAction,
+};
 use self::{
-    certificate::{
-        CertConnectionAbortEvent, CertInteractionEvent, CertTrustUpdateEvent, CertVerificationInfo,
-        CertVerificationStatus, CertVerifierAction, CertificateVerificationMode,
-    },
+    certificate::CertificateVerificationMode,
     connection::{
         async_connection_task, AsyncConnectionConfig, ClientAddrConfiguration,
         ClientSideConnection, ConnectionEvent, ConnectionFailedEvent, ConnectionLocalId,
@@ -35,6 +42,7 @@ use self::{
 };
 
 /// Module for the client's certificate features
+#[cfg_attr(target_arch = "wasm32", path = "client/web_certificate.rs")]
 pub mod certificate;
 /// Module for a client's connection to a server
 pub mod connection;
@@ -70,6 +78,7 @@ pub struct ClientConnectionConfigurationDefaultables {
     /// quinn's transport settings for the connection: idle timeout, stream limits, flow control windows...
     ///
     /// Defaults to quinn's defaults.
+    #[cfg(not(target_arch = "wasm32"))]
     pub transport_cfg: Arc<quinn::TransportConfig>,
 }
 
@@ -79,6 +88,7 @@ impl Default for ClientConnectionConfigurationDefaultables {
             send_channels_cfg: Default::default(),
             recv_channels_cfg: Default::default(),
             send_queue_max_bytes: DEFAULT_SEND_QUEUE_MAX_BYTES,
+            #[cfg(not(target_arch = "wasm32"))]
             transport_cfg: Default::default(),
         }
     }
@@ -87,6 +97,10 @@ impl Default for ClientConnectionConfigurationDefaultables {
 /// Possible errors occurring while a client is connecting to a server
 #[derive(thiserror::Error, Debug, Clone)]
 pub enum QuinnetConnectionError {
+    /// WebTransport could not establish the browser session.
+    #[cfg(target_arch = "wasm32")]
+    #[error("WebTransport connection failed: {0}")]
+    WebTransport(String),
     /// The client could not be configured, for example because its known hosts file could not be read
     #[error("Invalid client configuration: {0}")]
     InvalidConfiguration(String),
@@ -94,9 +108,11 @@ pub enum QuinnetConnectionError {
     #[error("Failed to create the client endpoint: {0}")]
     EndpointCreation(Arc<std::io::Error>),
     /// The connection could not start, for example because the local bind address and the server address use different IP versions
+    #[cfg(not(target_arch = "wasm32"))]
     #[error("Failed to start the connection: {0}")]
     QuicConnectError(#[from] quinn::ConnectError),
     /// A quic error occurred during the connection
+    #[cfg(not(target_arch = "wasm32"))]
     #[error("Quic connection error: {0}")]
     QuicConnectionError(#[from] quinn::ConnectionError),
     /// Client received an invalid client id
@@ -112,12 +128,15 @@ pub(crate) enum ClientAsyncMessage {
     Connected(InternalConnectionRef, Option<ClientId>),
     ConnectionFailed(QuinnetConnectionError),
     ConnectionClosed, // TODO Might set a ConnectionError
+    #[cfg(not(target_arch = "wasm32"))]
     CertificateInteractionRequest {
         status: CertVerificationStatus,
         info: CertVerificationInfo,
         action_sender: oneshot::Sender<CertVerifierAction>,
     },
+    #[cfg(not(target_arch = "wasm32"))]
     CertificateTrustUpdate(CertVerificationInfo),
+    #[cfg(not(target_arch = "wasm32"))]
     CertificateConnectionAbort {
         status: CertVerificationStatus,
         cert_info: CertVerificationInfo,
@@ -128,13 +147,16 @@ pub(crate) enum ClientAsyncMessage {
 ///
 /// Created by the [`QuinnetClientPlugin`] or inserted manually via a call to [`bevy::prelude::World::insert_resource`]. When created, it will look for an existing [`AsyncRuntime`] resource and use it or create one itself.
 #[derive(Resource)]
+#[cfg_attr(target_arch = "wasm32", derive(Default))]
 pub struct QuinnetClient {
+    #[cfg(not(target_arch = "wasm32"))]
     runtime: runtime::Handle,
     connections: HashMap<ConnectionLocalId, ClientSideConnection>,
     connection_local_id_gen: ConnectionLocalId,
     default_connection_id: Option<ConnectionLocalId>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl FromWorld for QuinnetClient {
     fn from_world(world: &mut World) -> Self {
         QuinnetClient::new(
@@ -147,6 +169,7 @@ impl FromWorld for QuinnetClient {
 }
 
 impl QuinnetClient {
+    #[cfg(not(target_arch = "wasm32"))]
     fn new(runtime_handle: tokio::runtime::Handle) -> Self {
         Self {
             connections: HashMap::new(),
@@ -263,10 +286,12 @@ impl QuinnetClient {
         let mut connection = ClientSideConnection::new(
             ClientConnection::new(
                 local_id,
+                #[cfg(not(target_arch = "wasm32"))]
                 self.runtime.clone(),
                 config.addr_config.clone(),
                 config.cert_mode.clone(),
                 config.defaultables.send_channels_cfg.clone(),
+                #[cfg(not(target_arch = "wasm32"))]
                 config.defaultables.transport_cfg.clone(),
                 to_sync_client_recv,
             ),
@@ -286,13 +311,14 @@ impl QuinnetClient {
         }
 
         // Async connection
-        self.runtime.spawn(async move {
+        let task = async move {
             async_connection_task(
                 AsyncConnectionConfig {
                     local_id,
                     endpoint_config: config.addr_config,
                     cert_mode: config.cert_mode,
                     recv_max_frame_size,
+                    #[cfg(not(target_arch = "wasm32"))]
                     transport_cfg: config.defaultables.transport_cfg,
                 },
                 to_sync_client_send,
@@ -302,7 +328,11 @@ impl QuinnetClient {
                 close_recv,
             )
             .await
-        });
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        self.runtime.spawn(task);
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(task);
 
         Ok(local_id)
     }
@@ -359,9 +389,15 @@ pub fn handle_client_events(
     mut connection_events: MessageWriter<ConnectionEvent>,
     mut connection_failed_events: MessageWriter<ConnectionFailedEvent>,
     mut connection_lost_events: MessageWriter<ConnectionLostEvent>,
-    mut certificate_interaction_events: MessageWriter<CertInteractionEvent>,
-    mut cert_trust_update_events: MessageWriter<CertTrustUpdateEvent>,
-    mut cert_connection_abort_events: MessageWriter<CertConnectionAbortEvent>,
+    #[cfg(not(target_arch = "wasm32"))] mut certificate_interaction_events: MessageWriter<
+        CertInteractionEvent,
+    >,
+    #[cfg(not(target_arch = "wasm32"))] mut cert_trust_update_events: MessageWriter<
+        CertTrustUpdateEvent,
+    >,
+    #[cfg(not(target_arch = "wasm32"))] mut cert_connection_abort_events: MessageWriter<
+        CertConnectionAbortEvent,
+    >,
     mut client: ResMut<QuinnetClient>,
 ) {
     for (connection_id, connection) in &mut client.connections {
@@ -391,6 +427,7 @@ pub fn handle_client_events(
                         connection_lost_events.write(ConnectionLostEvent { id: *connection_id });
                     }
                 },
+                #[cfg(not(target_arch = "wasm32"))]
                 ClientAsyncMessage::CertificateInteractionRequest {
                     status,
                     info,
@@ -403,12 +440,14 @@ pub fn handle_client_events(
                         action_sender: Mutex::new(Some(action_sender)),
                     });
                 }
+                #[cfg(not(target_arch = "wasm32"))]
                 ClientAsyncMessage::CertificateTrustUpdate(info) => {
                     cert_trust_update_events.write(CertTrustUpdateEvent {
                         connection_id: *connection_id,
                         cert_info: info,
                     });
                 }
+                #[cfg(not(target_arch = "wasm32"))]
                 ClientAsyncMessage::CertificateConnectionAbort { status, cert_info } => {
                     cert_connection_abort_events.write(CertConnectionAbortEvent {
                         connection_id: *connection_id,
@@ -490,10 +529,11 @@ impl Plugin for QuinnetClientPlugin {
         app.add_message::<ConnectionEvent>()
             .add_message::<ConnectionFailedEvent>()
             .add_message::<ConnectionLostEvent>()
-            .add_message::<CertInteractionEvent>()
-            .add_message::<CertTrustUpdateEvent>()
-            .add_message::<CertConnectionAbortEvent>()
             .add_message::<ClientRecvChannelError>();
+        #[cfg(not(target_arch = "wasm32"))]
+        app.add_message::<CertInteractionEvent>()
+            .add_message::<CertTrustUpdateEvent>()
+            .add_message::<CertConnectionAbortEvent>();
 
         if !self.initialize_later {
             app.init_resource::<QuinnetClient>();

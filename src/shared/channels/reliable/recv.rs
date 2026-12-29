@@ -1,19 +1,21 @@
 use bevy::log::{error, trace};
 use bytes::{Buf, Bytes, BytesMut};
 use futures::StreamExt;
-use quinn::RecvStream;
 use std::{fmt::Display, io::Cursor};
 use tokio::sync::mpsc::{self};
 use tokio_util::codec::FramedRead;
 
-use crate::shared::channels::{
-    reliable::codec::{QuinnetProtocolCodecDecoder, QuinnetProtocolCodecError},
-    ChannelId, CloseRecv, CHANNEL_ID_LEN, CLOSE_CODE_INVALID_FRAME,
+use crate::shared::{
+    channels::{
+        reliable::codec::{QuinnetProtocolCodecDecoder, QuinnetProtocolCodecError},
+        ChannelId, CloseRecv, CHANNEL_ID_LEN, CLOSE_CODE_INVALID_FRAME,
+    },
+    native_connection::{NativeConnection, UniRecvStream},
 };
 
 pub(crate) async fn reliable_channels_receiver_task<T: Display>(
     task_id: T,
-    connection: quinn::Connection,
+    connection: NativeConnection,
     mut close_recv: CloseRecv,
     bytes_incoming_send: mpsc::Sender<(ChannelId, Bytes)>,
     max_frame_size: usize,
@@ -45,8 +47,8 @@ pub(crate) async fn reliable_channels_receiver_task<T: Display>(
 }
 
 async fn reliable_stream_receiver_task(
-    connection: quinn::Connection,
-    recv: RecvStream,
+    connection: NativeConnection,
+    recv: UniRecvStream,
     mut close_recv: CloseRecv,
     bytes_incoming_send: mpsc::Sender<(ChannelId, Bytes)>,
     max_frame_size: usize,

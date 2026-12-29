@@ -13,6 +13,8 @@ check:
     cargo fmt --all -- --check
     @echo "==> clippy"
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+    @echo "==> clippy (browser client)"
+    cargo clippy -p bevy_quinnet --target wasm32-unknown-unknown --lib --example webtransport-client --locked -- -D warnings
     @echo "==> checking workspace"
     cargo check --workspace --all-features --locked
     @echo "==> testing library"

@@ -13,12 +13,13 @@ use crate::shared::{
         unreliable::{recv::unreliable_channel_receiver_task, send::unreliable_channel_task},
         ChannelConfig, ChannelId, ChannelSyncMessage, CloseRecv, CLOSE_CODE_NORMAL,
     },
+    native_connection::NativeConnection,
     peer_connection::{ChannelAsyncMsgSend, ChannelSyncMsgRecv, PayloadSend},
 };
 
 /// Spawn a task to handle send channels creation for this connection
 pub(crate) fn spawn_send_channels_tasks_spawner(
-    connection_handle: quinn::Connection,
+    connection_handle: NativeConnection,
     close_recv: CloseRecv,
     to_channels_recv: ChannelSyncMsgRecv,
     from_channels_send: ChannelAsyncMsgSend,
@@ -35,7 +36,7 @@ pub(crate) fn spawn_send_channels_tasks_spawner(
 }
 
 pub(crate) struct SendChannelTaskData {
-    pub(crate) connection: quinn::Connection,
+    pub(crate) connection: NativeConnection,
     pub(crate) id: ChannelId,
     pub(crate) channels_keepalive: mpsc::Sender<()>,
     pub(crate) from_channels_send: ChannelAsyncMsgSend,
@@ -46,7 +47,7 @@ pub(crate) struct SendChannelTaskData {
 }
 
 pub(crate) async fn send_channels_tasks_spawner(
-    connection: quinn::Connection,
+    connection: NativeConnection,
     mut close_recv: CloseRecv,
     mut to_channels_recv: ChannelSyncMsgRecv,
     from_channels_send: ChannelAsyncMsgSend,
@@ -108,7 +109,7 @@ pub(crate) async fn send_channels_tasks_spawner(
 }
 
 pub(crate) fn spawn_recv_channels_tasks(
-    connection_handle: quinn::Connection,
+    connection_handle: NativeConnection,
     connection_id: u64,
     close_recv: CloseRecv,
     bytes_incoming_send: PayloadSend,

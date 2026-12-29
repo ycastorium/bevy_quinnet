@@ -349,6 +349,8 @@ just breakout       # two breakout windows (Host + Join)
 just bench          # benchmarks, see benches/channels.rs
 ```
 
+`just check` also lints the browser client, which needs `rustup target add wasm32-unknown-unknown`.
+
 `Cargo.lock` is committed. After changing dependencies, run `cargo check` and commit the updated lockfile. `just check` runs with `--locked` and will fail otherwise.
 
 ### Cargo features
@@ -357,7 +359,7 @@ See [Cargo.toml](Cargo.toml) for the full list.
 
 ### Async runtime threads
 
-The client and server share a [tokio](https://tokio.rs/) runtime with one worker thread per core. To choose the number of threads, insert the runtime before adding the plugins:
+On native targets the client and server share a [tokio](https://tokio.rs/) runtime with one worker thread per core. To choose the number of threads, insert the runtime before adding the plugins:
 
 ```rust
 App::new()
@@ -373,7 +375,7 @@ For logs configuration, see the unoffical [bevy cheatbook](https://bevy-cheatboo
 
 ### Limitations
 
-* QUIC is not available directly in a Browser (it is used by Browsers but not exposed directly as an API). [WebTransport](https://web.dev/webtransport/) is starting to be available on Browsers, however this crate does not provide nor use a WebTransport implementation, and as such, does not support Browser target.
+* Browsers use [WebTransport over HTTP/3](docs/WebTransport.md), not raw QUIC. Enable `webtransport-server` on the native server and configure a second UDP port, a path and allowed browser origins.
 
 ## Credits
 

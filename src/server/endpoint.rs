@@ -38,6 +38,8 @@ pub struct Endpoint {
     addr_config: EndpointAddrConfiguration,
     /// Local socket address this endpoint is bound to
     local_addr: SocketAddr,
+    #[cfg(feature = "webtransport-server")]
+    pub(crate) webtransport_local_addr: Option<SocketAddr>,
     stats: EndpointStats,
 
     /// Parameters for all connections on this endpoint
@@ -62,6 +64,8 @@ impl Endpoint {
             stats: EndpointStats::default(),
             addr_config,
             local_addr,
+            #[cfg(feature = "webtransport-server")]
+            webtransport_local_addr: None,
             recv_channels_cfg,
         }
     }
@@ -486,6 +490,13 @@ impl Endpoint {
     #[inline(always)]
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
+    }
+
+    /// Returns the local socket address of the WebTransport listener. [`None`] if browsers can't connect to this endpoint.
+    #[cfg(feature = "webtransport-server")]
+    #[inline(always)]
+    pub fn webtransport_local_addr(&self) -> Option<SocketAddr> {
+        self.webtransport_local_addr
     }
 }
 

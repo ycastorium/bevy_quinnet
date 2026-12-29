@@ -3,14 +3,15 @@ use futures::sink::SinkExt;
 use quinn::SendStream;
 use tokio_util::codec::FramedWrite;
 
-use crate::shared::channels::{
-    tasks::SendChannelTaskData, ChannelAsyncMessage, ChannelId, CloseReason,
+use crate::shared::{
+    channels::{tasks::SendChannelTaskData, ChannelAsyncMessage, ChannelId, CloseReason},
+    native_connection::NativeConnection,
 };
 
 use super::codec::QuinnetProtocolCodecEncoder;
 
 async fn new_uni_frame_sender(
-    connection: &quinn::Connection,
+    connection: &NativeConnection,
     raw_channel_id: ChannelId,
     max_frame_len: usize,
 ) -> Option<FramedWrite<SendStream, QuinnetProtocolCodecEncoder>> {

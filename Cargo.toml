@@ -20,14 +20,30 @@ all-features = true
 
 [dependencies]
 bevy = { version = "0.20.0", default-features = false, features = ["bevy_log"] }
+tokio = { version = "1.36.0", features = ["sync", "macros"] }
+tokio-util = { version = "0.7.4", features = ["codec"] }
+futures = "0.3.24"
+bytes = "1.10.1"
+thiserror = "2.0.18"
+
+# Optional
+bincode = { version = "2.0.1", optional = true, features = ["serde"] }
+serde = { version = "1.0.145", optional = true, features = ["derive"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = "0.4"
+web-transport-wasm = "0.9.1"
+url = "2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
 rustls-pemfile = "2"
 rustls-platform-verifier = "0.7"
 aws-lc-rs = { version = "1.9", default-features = false, features = [
 	"aws-lc-sys",
 ] }
-tokio = { version = "1.36.0", features = ["sync", "rt-multi-thread", "macros"] }
-tokio-util = { version = "0.7.4", features = ["codec"] }
+tokio = { version = "1.36.0", features = ["rt-multi-thread"] }
+wtransport = { version = "0.7.2", default-features = false, features = ["aws-lc-rs", "quinn"], optional = true }
 rcgen = { version = "0.14", default-features = false, features = [
 	"aws_lc_rs",
 	"pem",
@@ -41,14 +57,7 @@ quinn = { version = "0.11.5", default-features = false, features = [
 	"rustls-aws-lc-rs",
 ] }
 quinn-proto = { version = "0.11.8", default-features = false }
-futures = "0.3.24"
-bytes = "1.10.1"
 base64 = "0.22.1"
-thiserror = "2.0.18"
-
-# Optional
-bincode = { version = "2.0.1", optional = true, features = ["serde"] }
-serde = { version = "1.0.145", optional = true, features = ["derive"] }
 
 [features]
 default = ["client", "server", "shared-client-id"]
@@ -57,6 +66,8 @@ default = ["client", "server", "shared-client-id"]
 client = []
 # Enables server features
 server = []
+# Accept browser clients over HTTP/3 on a second UDP port.
+webtransport-server = ["server", "dep:wtransport", "tokio/time"]
 
 # Server sends the client id to the client, client wait for it before being “connected”
 shared-client-id = []
@@ -68,9 +79,25 @@ bevy = { version = "0.20.0", default-features = false, features = [
 	"bevy_log",
 	"serialize",
 ] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = "0.2.131"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = [
 	"cargo_bench_support",
 ] }
+
+[[example]]
+name = "webtransport-echo-server"
+path = "examples/webtransport_echo_server.rs"
+required-features = ["webtransport-server"]
+
+[[example]]
+name = "webtransport-client"
+path = "examples/webtransport_client.rs"
+crate-type = ["cdylib"]
+required-features = ["client", "shared-client-id"]
 
 [[bench]]
 name = "channels"

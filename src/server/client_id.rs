@@ -4,10 +4,12 @@ use futures::SinkExt;
 use tokio::sync::mpsc::{self};
 use tokio_util::codec::{FramedWrite, LengthDelimitedCodec};
 
-use crate::shared::{channels::ChannelAsyncMessage, ClientId, CLIENT_ID_LEN};
+use crate::shared::{
+    channels::ChannelAsyncMessage, native_connection::NativeConnection, ClientId, CLIENT_ID_LEN,
+};
 
 pub(crate) fn spawn_client_id_sender(
-    connection_handle: quinn::Connection,
+    connection_handle: NativeConnection,
     client_id: ClientId,
     from_channels_send: mpsc::Sender<ChannelAsyncMessage>,
 ) {

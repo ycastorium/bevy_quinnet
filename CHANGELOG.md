@@ -6,6 +6,8 @@
 - Breaking: added `ConnectionSendError::PayloadTooLarge`, returned when sending a payload that is over the channel's limit. The payload is not sent, and the connection stays open
 - Fixed: `max_datagram_size()` was 1 byte larger than the largest payload an unreliable channel can send
 - Send errors include their cause when displayed
+- Added browser clients over WebTransport, see [docs/WebTransport.md](docs/WebTransport.md). The `webtransport-server` feature adds `ServerEndpointConfigurationDefaultables::webtransport`, to accept them on a second UDP port, and `Endpoint::webtransport_local_addr`
+- The client builds for `wasm32-unknown-unknown`, where it connects over WebTransport. On this target `ClientAddrConfiguration` is a `url::Url`, `CertificateVerificationMode` only has `SignedByCertificateAuthority` and `ServerCertificateHashes`, a failed connection gives `QuinnetConnectionError::WebTransport`, and the server, `AsyncRuntime`, `transport_cfg`, `quinn_connection_stats`, the certificate events and the `quinn` re-export are not available
 
 ## Version 0.24.0 (2026-12-22)
 

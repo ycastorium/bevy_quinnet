@@ -1,18 +1,23 @@
-use std::{io, time::Duration};
+#[cfg(not(target_arch = "wasm32"))]
+use std::io;
+use std::time::Duration;
 
-use bevy::{
-    ecs::schedule::SystemSet,
-    prelude::{Deref, DerefMut, Resource},
-};
+use bevy::ecs::schedule::SystemSet;
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::prelude::{Deref, DerefMut, Resource};
 use channels::MAX_CHANNEL_COUNT;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::runtime::{Builder, Runtime};
 
 /// Certificate functionalities shared by client & server
+#[cfg(not(target_arch = "wasm32"))]
 pub mod certificate;
 /// Channel functionalities shared by client & server
 pub mod channels;
 /// Shared error types
 pub mod error;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod native_connection;
 /// Connection functionalities shared by client & server
 pub mod peer_connection;
 
@@ -55,9 +60,11 @@ pub(crate) const CLIENT_ID_LEN: usize = size_of::<ClientId>();
 ///     .add_plugins(QuinnetServerPlugin::default());
 /// # }
 /// ```
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Resource, Deref, DerefMut)]
 pub struct AsyncRuntime(pub(crate) Runtime);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl AsyncRuntime {
     /// Creates a runtime with this number of worker threads.
     ///
@@ -75,6 +82,7 @@ impl AsyncRuntime {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for AsyncRuntime {
     /// Creates a runtime with one worker thread per core, or the number set in the `TOKIO_WORKER_THREADS` environment variable.
     fn default() -> Self {
@@ -82,7 +90,12 @@ impl Default for AsyncRuntime {
     }
 }
 
+/// What the app keeps of an established connection to a server.
+#[cfg(all(feature = "client", not(target_arch = "wasm32")))]
 pub(crate) type InternalConnectionRef = quinn::Connection;
+/// A browser session can't leave its async task, so the app only keeps its datagram size limit, read when it connected.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type InternalConnectionRef = usize;
 
 /// System set used to update the sync client & server from updates coming from the async quinnet back-end.
 ///

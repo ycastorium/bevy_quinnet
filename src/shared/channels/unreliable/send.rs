@@ -4,8 +4,12 @@ use bevy::log::{error, trace, warn};
 use bytes::{BufMut, Bytes, BytesMut};
 use quinn::SendDatagramError;
 
-use crate::shared::channels::{
-    tasks::SendChannelTaskData, ChannelAsyncMessage, ChannelId, CloseReason, PROTOCOL_HEADER_LEN,
+use crate::shared::{
+    channels::{
+        tasks::SendChannelTaskData, ChannelAsyncMessage, ChannelId, CloseReason,
+        PROTOCOL_HEADER_LEN,
+    },
+    native_connection::NativeConnection,
 };
 
 pub(crate) async fn unreliable_channel_task(mut task: SendChannelTaskData) {
@@ -56,7 +60,7 @@ pub(crate) async fn unreliable_channel_task(mut task: SendChannelTaskData) {
 }
 
 fn send_unreliable_message(
-    connection: &quinn::Connection,
+    connection: &NativeConnection,
     msg_bytes: Bytes,
     channel_id: ChannelId,
 ) -> Result<(), SendDatagramError> {

@@ -1,4 +1,5 @@
 use bytes::Bytes;
+#[cfg(not(target_arch = "wasm32"))]
 use quinn::VarInt;
 use std::{
     fmt::Debug,
@@ -9,9 +10,11 @@ use std::{
 };
 use tokio::sync::{broadcast, mpsc};
 
-mod reliable;
+pub(crate) mod reliable;
 pub(crate) mod send_queue;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod tasks;
+#[cfg(not(target_arch = "wasm32"))]
 mod unreliable;
 
 pub use reliable::DEFAULT_MAX_RELIABLE_FRAME_LEN;
@@ -37,7 +40,9 @@ pub(crate) type CloseSend = broadcast::Sender<CloseReason>;
 pub(crate) type CloseRecv = broadcast::Receiver<CloseReason>;
 
 // Codes sent to the peer when closing a connection
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CLOSE_CODE_NORMAL: VarInt = VarInt::from_u32(0);
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CLOSE_CODE_INVALID_FRAME: VarInt = VarInt::from_u32(1);
 
 #[derive(PartialEq, Clone, Copy)]
@@ -169,7 +174,7 @@ impl Channel {
     }
 
     pub(crate) fn close(&self) -> Result<(), ChannelCloseError> {
-        match self.close_sender.blocking_send(()) {
+        match self.close_sender.try_send(()) {
             Ok(_) => Ok(()),
             Err(_) => {
                 // The only possible error for a send is that there is no active receivers, meaning that the tasks are already terminated.

@@ -1,7 +1,9 @@
 use super::PROTOCOL_HEADER_LEN;
 
 pub(crate) mod codec;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod recv;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod send;
 
 /// Default max frame length for payloads sent on reliable channels, in bytes

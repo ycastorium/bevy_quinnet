@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Quinnet WebTransport echo test</title>
+<pre id="status">Connecting...</pre>
+<script type="module">
+import init, { BrowserClient } from './client.js';
+
+const status = document.querySelector('#status');
+async function wait(client, read) {
+    const deadline = performance.now() + 5000;
+    while (performance.now() < deadline) {
+        const result = read(client.update());
+        if (result !== undefined) return result;
+        await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw Error('Timed out waiting for server');
+}
+
+try {
+    await init();
+    const hash = Uint8Array.from(atob(location.hash.slice(1)), c => c.charCodeAt(0));
+    const client = new BrowserClient('https://127.0.0.1:18781/echo', hash);
+    try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+            if (attempt) client.reconnect();
+            const id = await wait(client, id => id);
+            status.textContent += `\nClient ${id} connected`;
+            for (let channel = 0; channel < 5; channel++) {
+                client.send(channel, new Uint8Array([channel, 0]));
+                if (channel !== 4) client.send(channel, new Uint8Array([channel, 1]));
+            }
+            for (let channel = 0; channel < 5; channel++) {
+                for (let seq = 0; seq < (channel === 4 ? 1 : 2); seq++) {
+                    const data = await wait(client, () => client.receive(channel));
+                    if (data.length !== 2 || data[0] !== channel || data[1] !== seq) {
+                        throw Error(`Unexpected echo on channel ${channel}: ${data}`);
+                    }
+                }
+            }
+            status.textContent += ': channels 0-4 OK';
+        }
+        status.textContent += '\nPASS';
+    } finally {
+        client.free();
+    }
+} catch (error) {
+    status.textContent += `\nFAIL: ${error}`;
+}
+</script>

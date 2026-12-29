@@ -293,7 +293,7 @@ impl<S> PeerConnection<S> {
         &self.stats
     }
 
-    #[cfg(feature = "server")]
+    #[cfg(all(feature = "server", not(target_arch = "wasm32")))]
     pub(crate) fn try_close(&mut self, reason: CloseReason) {
         match &self.close(reason) {
             Ok(_) => (),
